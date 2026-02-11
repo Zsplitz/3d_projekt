@@ -1,65 +1,130 @@
-import Image from "next/image";
+"use client";
 
+import { Canvas, useFrame } from "@react-three/fiber";
+import { useFBX, useAnimations, Stars } from "@react-three/drei";
+import { useRef, useEffect, useState } from "react";
+import * as THREE from "three";
+
+/* ===============================
+   MAIN PAGE
+================================ */
 export default function Home() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+    <div style={{ height: "100vh" }}>
+      <Canvas camera={{ fov: 50 }}>
+        <color attach="background" args={["#000"]} />
+        <Stars radius={200} depth={50} count={5000} factor={4} fade />
+
+        <ambientLight intensity={0.3} />
+        <directionalLight position={[5, 10, 5]} intensity={1.5} />
+
+        <MoonSurface />
+        <Astronaut />
+      </Canvas>
     </div>
+  );
+}
+
+/* ===============================
+   KEYBOARD INPUT
+================================ */
+function useKeyboard() {
+  const [keys, setKeys] = useState({ w: false, a: false, s: false, d: false });
+
+  useEffect(() => {
+    const down = (e: KeyboardEvent) =>
+      setKeys((k) => ({ ...k, [e.key.toLowerCase()]: true }));
+    const up = (e: KeyboardEvent) =>
+      setKeys((k) => ({ ...k, [e.key.toLowerCase()]: false }));
+
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  }, []);
+
+  return keys;
+}
+
+/* ===============================
+   ASTRONAUT (FBX WITH WALK)
+================================ */
+function Astronaut() {
+  const character = useRef<THREE.Group>(null);
+  const model = useRef<THREE.Group>(null);
+  const keys = useKeyboard();
+
+  const fbx = useFBX("/models/Alien.fbx");
+  const { actions } = useAnimations(fbx.animations, model);
+
+  useEffect(() => {
+    if (!actions) return;
+    const action = Object.values(actions)[0];
+    action.play();
+    action.paused = true;
+    action.setEffectiveWeight(1);
+  }, [actions]);
+
+  useFrame(({ camera }, delta) => {
+    if (!character.current || !actions) return;
+
+    const speed = 3 * delta;
+    const turnSpeed = 2 * delta;
+    let moving = false;
+
+    // Rotate character root
+    if (keys.a) character.current.rotation.y += turnSpeed;
+    if (keys.d) character.current.rotation.y -= turnSpeed;
+
+    // Move root (NOT animation)
+    if (keys.w) {
+      character.current.translateZ(-speed);
+      moving = true;
+    }
+    if (keys.s) {
+      character.current.translateZ(speed);
+      moving = true;
+    }
+
+    // Play / pause animation ONLY
+    const action = Object.values(actions)[0];
+    action.paused = !moving;
+
+    /* ===== LOCKED THIRD-PERSON CAMERA ===== */
+    const target = character.current.position.clone();
+    target.y += 2;
+
+    const offset = new THREE.Vector3(0, 3, 8);
+    offset.applyAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      character.current.rotation.y
+    );
+
+    camera.position.lerp(target.clone().add(offset), 0.12);
+    camera.lookAt(target);
+  });
+
+  return (
+    <group ref={character}>
+      {/* MODEL plays animation, PARENT handles movement */}
+      <group ref={model}>
+        <primitive object={fbx} scale={0.02} />
+      </group>
+    </group>
+  );
+}
+
+
+/* ===============================
+   MOON
+================================ */
+function MoonSurface() {
+  return (
+    <mesh rotation={[-Math.PI / 2, 0, 0]}>
+      <planeGeometry args={[200, 200]} />
+      <meshStandardMaterial color="#555" roughness={1} />
+    </mesh>
   );
 }
